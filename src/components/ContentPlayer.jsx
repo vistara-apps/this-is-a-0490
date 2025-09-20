@@ -1,16 +1,30 @@
-import React, { useState, useEffect } from 'react';
-import { Play, Pause, Volume2, VolumeX, Maximize, X, MessageCircle, Users, Lightbulb } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Play, Pause, Volume2, VolumeX, Maximize, X, MessageCircle, Users, Lightbulb, Crown } from 'lucide-react';
 import ChatWindow from './ChatWindow';
 import CompanionOverlay from './CompanionOverlay';
+import UpgradeModal from './UpgradeModal';
+import { useApp } from '../context/AppContext';
+import watchPartyService from '../services/watchPartyService';
+import companionContentService from '../services/companionContentService';
 
-const ContentPlayer = ({ content, onClose }) => {
+const ContentPlayer = ({ content, onClose, watchParty = null }) => {
+  const { state, dispatch } = useApp();
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration] = useState(content.runtime * 60); // Convert minutes to seconds
-  const [showChat, setShowChat] = useState(false);
+  const [showChat, setShowChat] = useState(!!watchParty);
   const [showCompanion, setShowCompanion] = useState(true);
   const [companionData, setCompanionData] = useState(null);
+  const [hasStartedWatching, setHasStartedWatching] = useState(false);
+  const [participantCount, setParticipantCount] = useState(watchParty ? 1 : 0);
+  const [isHost, setIsHost] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('synced'); // 'synced', 'syncing', 'out_of_sync'
+  const lastSyncTime = useRef(0);
+  const syncThreshold = 3; // seconds
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState(null);
+  const [suggestedTier, setSuggestedTier] = useState('premium');
 
   // Mock companion data that appears at specific timestamps
   const mockCompanionData = [
@@ -34,6 +48,92 @@ const ContentPlayer = ({ content, onClose }) => {
     },
   ];
 
+  // Initialize watch party if provided
+  useEffect(() => {
+    if (watchParty && state.user) {
+      const initializeParty = async () => {
+        try {
+          if (watchParty.hostUserId === state.user.userId) {
+            // User is the host
+            setIsHost(true);
+            await watchPartyService.createParty(watchParty, state.user);
+          } else {
+            // User is joining
+            setIsHost(false);
+            await watchPartyService.joinParty(watchParty.partyId, state.user);
+          }
+          setParticipantCount(watchPartyService.getParticipantCount());
+        } catch (error) {
+          console.error('Failed to initialize watch party:', error);
+        }
+      };
+
+      initializeParty();
+    }
+
+    // Clean up on unmount
+    return () => {
+      if (watchParty) {
+        watchPartyService.leaveParty();
+      }
+    };
+  }, [watchParty, state.user]);
+
+  // Set up watch party event listeners
+  useEffect(() => {
+    if (!watchParty) return;
+
+    const handlePartyJoined = (data) => {
+      setParticipantCount(data.participantCount);
+    };
+
+    const handlePartyLeft = (data) => {
+      setParticipantCount(data.participantCount);
+    };
+
+    const handlePlaybackSync = (data) => {
+      const timeDiff = Math.abs(currentTime - data.currentTime);
+      
+      if (timeDiff > syncThreshold) {
+        setSyncStatus('syncing');
+        setCurrentTime(data.currentTime);
+        setIsPlaying(data.isPlaying);
+        lastSyncTime.current = data.timestamp;
+        
+        setTimeout(() => setSyncStatus('synced'), 1000);
+      }
+    };
+
+    const handleHostChanged = (data) => {
+      setIsHost(data.newHostId === state.user?.userId);
+    };
+
+    watchPartyService.on('party-joined', handlePartyJoined);
+    watchPartyService.on('party-left', handlePartyLeft);
+    watchPartyService.on('playback-sync', handlePlaybackSync);
+    watchPartyService.on('host-changed', handleHostChanged);
+
+    return () => {
+      watchPartyService.off('party-joined', handlePartyJoined);
+      watchPartyService.off('party-left', handlePartyLeft);
+      watchPartyService.off('playback-sync', handlePlaybackSync);
+      watchPartyService.off('host-changed', handleHostChanged);
+    };
+  }, [watchParty, currentTime, state.user]);
+
+  // Add to watch history when user starts watching
+  useEffect(() => {
+    if (isPlaying && !hasStartedWatching) {
+      setHasStartedWatching(true);
+      const historyItem = {
+        ...content,
+        watchedAt: new Date(),
+        progress: 0
+      };
+      dispatch({ type: 'ADD_TO_WATCH_HISTORY', payload: historyItem });
+    }
+  }, [isPlaying, hasStartedWatching, content, dispatch]);
+
   // Simulate video playback
   useEffect(() => {
     let interval;
@@ -43,10 +143,39 @@ const ContentPlayer = ({ content, onClose }) => {
           const newTime = Math.min(prev + 1, duration);
           
           // Check for companion data at current timestamp
-          const companion = mockCompanionData.find(item => item.timestamp === newTime);
-          if (companion && showCompanion) {
-            setCompanionData(companion);
-            setTimeout(() => setCompanionData(null), 8000); // Hide after 8 seconds
+          const mockCompanion = mockCompanionData.find(item => item.timestamp === newTime);
+          if (mockCompanion && showCompanion) {
+            // Use enhanced companion content service
+            const loadEnhancedCompanion = async () => {
+              try {
+                const enhancedCompanion = await companionContentService.getCompanionContent(
+                  content,
+                  newTime,
+                  state.user ? { 
+                    ...state.preferences, 
+                    subscriptionTier: state.subscriptionTier 
+                  } : { subscriptionTier: 'free' },
+                  state.user?.userId
+                );
+                setCompanionData(enhancedCompanion);
+              } catch (error) {
+                console.warn('Enhanced companion content failed, using fallback:', error);
+                setCompanionData(mockCompanion);
+              }
+            };
+            
+            loadEnhancedCompanion();
+          }
+          
+          // Update watch progress periodically
+          if (hasStartedWatching && newTime % 30 === 0) { // Every 30 seconds
+            const progress = Math.round((newTime / duration) * 100);
+            const historyItem = {
+              ...content,
+              watchedAt: new Date(),
+              progress
+            };
+            dispatch({ type: 'ADD_TO_WATCH_HISTORY', payload: historyItem });
           }
           
           return newTime;
@@ -54,7 +183,7 @@ const ContentPlayer = ({ content, onClose }) => {
       }, 1000);
     }
     return () => clearInterval(interval);
-  }, [isPlaying, duration, showCompanion]);
+  }, [isPlaying, duration, showCompanion, hasStartedWatching, content, dispatch]);
 
   const formatTime = (seconds) => {
     const hrs = Math.floor(seconds / 3600);
@@ -67,10 +196,56 @@ const ContentPlayer = ({ content, onClose }) => {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const handlePlayPause = () => {
+    const newPlayState = !isPlaying;
+    
+    // Only hosts can control playback in watch parties
+    if (watchParty && !isHost) {
+      return;
+    }
+    
+    setIsPlaying(newPlayState);
+    
+    // Sync with watch party if active
+    if (watchParty && isHost) {
+      watchPartyService.syncPlayback({
+        currentTime,
+        isPlaying: newPlayState
+      });
+    }
+  };
+
   const handleSeek = (e) => {
+    // Only hosts can seek in watch parties
+    if (watchParty && !isHost) {
+      return;
+    }
+    
     const rect = e.currentTarget.getBoundingClientRect();
     const percent = (e.clientX - rect.left) / rect.width;
-    setCurrentTime(Math.floor(percent * duration));
+    const newTime = Math.floor(percent * duration);
+    
+    setCurrentTime(newTime);
+    
+    // Sync with watch party if active
+    if (watchParty && isHost) {
+      watchPartyService.syncPlayback({
+        currentTime: newTime,
+        isPlaying
+      });
+    }
+  };
+
+  const handleRequestHost = () => {
+    if (watchParty && state.user) {
+      watchPartyService.requestHost(state.user);
+    }
+  };
+
+  const handleUpgradeRequest = (tierName, reason) => {
+    setSuggestedTier(tierName);
+    setUpgradeReason(reason);
+    setShowUpgradeModal(true);
   };
 
   return (
@@ -78,8 +253,43 @@ const ContentPlayer = ({ content, onClose }) => {
       {/* Header */}
       <div className="flex items-center justify-between p-lg bg-black/80 backdrop-blur-sm">
         <div>
-          <h1 className="text-xl font-bold text-white">{content.title}</h1>
+          <div className="flex items-center space-x-md mb-sm">
+            <h1 className="text-xl font-bold text-white">{content.title}</h1>
+            {watchParty && (
+              <div className="flex items-center space-x-sm">
+                <div className="flex items-center space-x-1 bg-accent/20 px-sm py-1 rounded-full">
+                  <div className="w-2 h-2 bg-red-400 rounded-full animate-pulse"></div>
+                  <span className="text-xs text-white font-medium">PARTY</span>
+                </div>
+                {isHost && (
+                  <div className="flex items-center space-x-1 bg-yellow-500/20 px-sm py-1 rounded-full">
+                    <Crown size={12} className="text-yellow-400" />
+                    <span className="text-xs text-yellow-400 font-medium">HOST</span>
+                  </div>
+                )}
+                {syncStatus !== 'synced' && (
+                  <div className="flex items-center space-x-1 bg-orange-500/20 px-sm py-1 rounded-full">
+                    <div className="w-2 h-2 bg-orange-400 rounded-full animate-pulse"></div>
+                    <span className="text-xs text-orange-400 font-medium">
+                      {syncStatus === 'syncing' ? 'SYNCING' : 'OUT OF SYNC'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           <p className="text-white/70 text-sm">{content.description}</p>
+          {watchParty && !isHost && (
+            <p className="text-white/50 text-xs mt-1">
+              Only the host can control playback • 
+              <button 
+                onClick={handleRequestHost}
+                className="text-accent hover:underline ml-1"
+              >
+                Request control
+              </button>
+            </p>
+          )}
         </div>
         <div className="flex items-center space-x-md">
           <button
@@ -126,8 +336,10 @@ const ContentPlayer = ({ content, onClose }) => {
             {/* Companion Content Overlay */}
             {companionData && showCompanion && (
               <CompanionOverlay 
-                data={companionData} 
+                data={companionData}
+                content={content}
                 onClose={() => setCompanionData(null)}
+                onUpgradeRequest={handleUpgradeRequest}
               />
             )}
           </div>
@@ -149,8 +361,12 @@ const ContentPlayer = ({ content, onClose }) => {
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-lg">
                 <button
-                  onClick={() => setIsPlaying(!isPlaying)}
-                  className="text-white hover:text-accent transition-colors duration-200"
+                  onClick={handlePlayPause}
+                  className={`text-white hover:text-accent transition-colors duration-200 ${
+                    watchParty && !isHost ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
+                  disabled={watchParty && !isHost}
+                  title={watchParty && !isHost ? 'Only host can control playback' : ''}
                 >
                   {isPlaying ? <Pause size={24} /> : <Play size={24} />}
                 </button>
@@ -170,7 +386,9 @@ const ContentPlayer = ({ content, onClose }) => {
               <div className="flex items-center space-x-lg">
                 <div className="flex items-center space-x-sm text-white/70">
                   <Users size={16} />
-                  <span className="text-sm">3 watching</span>
+                  <span className="text-sm">
+                    {watchParty ? `${participantCount} watching` : '1 watching'}
+                  </span>
                 </div>
                 
                 <button className="text-white hover:text-accent transition-colors duration-200">
@@ -188,6 +406,15 @@ const ContentPlayer = ({ content, onClose }) => {
           </div>
         )}
       </div>
+
+      {/* Upgrade Modal */}
+      {showUpgradeModal && (
+        <UpgradeModal
+          onClose={() => setShowUpgradeModal(false)}
+          suggestedTier={suggestedTier}
+          reason={upgradeReason}
+        />
+      )}
     </div>
   );
 };

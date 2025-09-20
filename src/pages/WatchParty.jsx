@@ -104,7 +104,7 @@ const WatchParty = ({ onPlayContent }) => {
         className={`w-full ${party.status === 'live' ? 'btn-primary' : 'btn-secondary'}`}
         onClick={() => {
           const content = mockContent.find(item => item.title === party.contentTitle);
-          if (content) onPlayContent(content);
+          if (content) onPlayContent(content, party);
         }}
       >
         {party.status === 'live' ? (

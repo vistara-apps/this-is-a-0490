@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AppProvider } from './context/AppContext';
+import ErrorBoundary from './components/ErrorBoundary';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Search from './pages/Search';
@@ -11,6 +12,7 @@ import AuthModal from './components/AuthModal';
 function App() {
   const [currentPage, setCurrentPage] = useState('home');
   const [selectedContent, setSelectedContent] = useState(null);
+  const [currentWatchParty, setCurrentWatchParty] = useState(null);
   const [showPlayer, setShowPlayer] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
 
@@ -19,8 +21,9 @@ function App() {
     setShowPlayer(false);
   };
 
-  const handlePlayContent = (content) => {
+  const handlePlayContent = (content, watchParty = null) => {
     setSelectedContent(content);
+    setCurrentWatchParty(watchParty);
     setShowPlayer(true);
   };
 
@@ -40,30 +43,36 @@ function App() {
   };
 
   return (
-    <AppProvider>
-      <div className="min-h-screen bg-bg">
-        <Navbar 
-          currentPage={currentPage} 
-          onNavigate={handleNavigate}
-          onShowAuth={() => setShowAuth(true)}
-        />
-        
-        <main className="pb-20 lg:pb-4">
-          {showPlayer ? (
-            <ContentPlayer 
-              content={selectedContent}
-              onClose={() => setShowPlayer(false)}
-            />
-          ) : (
-            renderCurrentPage()
-          )}
-        </main>
+    <ErrorBoundary>
+      <AppProvider>
+        <div className="min-h-screen bg-bg">
+          <Navbar 
+            currentPage={currentPage} 
+            onNavigate={handleNavigate}
+            onShowAuth={() => setShowAuth(true)}
+          />
+          
+          <main className="pb-20 lg:pb-4">
+            {showPlayer ? (
+              <ContentPlayer 
+                content={selectedContent}
+                watchParty={currentWatchParty}
+                onClose={() => {
+                  setShowPlayer(false);
+                  setCurrentWatchParty(null);
+                }}
+              />
+            ) : (
+              renderCurrentPage()
+            )}
+          </main>
 
-        {showAuth && (
-          <AuthModal onClose={() => setShowAuth(false)} />
-        )}
-      </div>
-    </AppProvider>
+          {showAuth && (
+            <AuthModal onClose={() => setShowAuth(false)} />
+          )}
+        </div>
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
 

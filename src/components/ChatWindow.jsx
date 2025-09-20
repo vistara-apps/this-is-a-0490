@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Send, Heart, Laugh, Surprised } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import watchPartyService from '../services/watchPartyService';
 
 const ChatWindow = ({ contentId, currentTime }) => {
   const { state } = useApp();
@@ -38,6 +39,17 @@ const ChatWindow = ({ contentId, currentTime }) => {
 
   useEffect(() => {
     setMessages(mockMessages);
+    
+    // Set up watch party chat listeners
+    const handleChatMessage = (newMessage) => {
+      setMessages(prev => [...prev, newMessage]);
+    };
+
+    watchPartyService.on('chat-message', handleChatMessage);
+
+    return () => {
+      watchPartyService.off('chat-message', handleChatMessage);
+    };
   }, []);
 
   useEffect(() => {
@@ -48,17 +60,25 @@ const ChatWindow = ({ contentId, currentTime }) => {
     e.preventDefault();
     if (!message.trim() || !state.user) return;
 
-    const newMessage = {
-      id: Date.now(),
-      username: state.user.username,
-      message: message.trim(),
-      timestamp: currentTime,
-      timeAgo: 'now',
-      reactions: { heart: 0, laugh: 0, surprised: 0 },
-      isOwn: true
-    };
+    // Send via watch party service if in a party
+    const currentParty = watchPartyService.getCurrentParty();
+    if (currentParty) {
+      watchPartyService.sendChatMessage(message.trim(), state.user, currentTime);
+    } else {
+      // Local message for single viewing
+      const newMessage = {
+        id: Date.now(),
+        username: state.user.username,
+        message: message.trim(),
+        timestamp: currentTime,
+        timeAgo: 'now',
+        reactions: { heart: 0, laugh: 0, surprised: 0 },
+        isOwn: true
+      };
 
-    setMessages(prev => [...prev, newMessage]);
+      setMessages(prev => [...prev, newMessage]);
+    }
+    
     setMessage('');
   };
 
