@@ -5,6 +5,7 @@ const AppContext = createContext();
 const initialState = {
   user: null,
   watchlist: [],
+  watchHistory: [],
   subscriptionTier: 'free',
   preferences: {
     favoriteGenres: [],
@@ -17,7 +18,11 @@ const initialState = {
 const appReducer = (state, action) => {
   switch (action.type) {
     case 'SET_USER':
-      return { ...state, user: action.payload };
+      return { 
+        ...state, 
+        user: action.payload,
+        subscriptionTier: action.payload?.subscriptionTier || state.subscriptionTier
+      };
     case 'ADD_TO_WATCHLIST':
       return {
         ...state,
@@ -39,6 +44,17 @@ const appReducer = (state, action) => {
       return {
         ...state,
         watchParties: [...state.watchParties, action.payload]
+      };
+    case 'ADD_TO_WATCH_HISTORY':
+      return {
+        ...state,
+        watchHistory: [action.payload, ...state.watchHistory.filter(item => item.contentId !== action.payload.contentId)].slice(0, 50)
+      };
+    case 'UPDATE_SUBSCRIPTION_TIER':
+      return { 
+        ...state, 
+        subscriptionTier: action.payload,
+        user: state.user ? { ...state.user, subscriptionTier: action.payload } : null
       };
     case 'LOAD_STORED_DATA':
       return { ...state, ...action.payload };
