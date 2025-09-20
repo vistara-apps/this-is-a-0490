@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+      'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: hsl(220 15% 15%);
+    color: hsl(0 0% 95%);
+  }
+
+  #root {
+    min-height: 100vh;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-accent text-white px-lg py-sm rounded-md font-medium hover:opacity-90 transition-opacity duration-200;
+  }
+
+  .btn-secondary {
+    @apply bg-surface text-text-primary px-lg py-sm rounded-md font-medium hover:bg-opacity-80 transition-all duration-200;
+  }
+
+  .btn-outline {
+    @apply border border-text-secondary text-text-secondary px-lg py-sm rounded-md font-medium hover:bg-text-secondary hover:text-bg transition-all duration-200;
+  }
+
+  .card {
+    @apply bg-surface rounded-lg shadow-card overflow-hidden;
+  }
+
+  .input-field {
+    @apply bg-surface text-text-primary border border-text-secondary rounded-md px-md py-sm focus:outline-none focus:border-accent transition-colors duration-200;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: hsl(220 15% 20%);
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(220 20% 40%);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(200 80% 50%);
+}
